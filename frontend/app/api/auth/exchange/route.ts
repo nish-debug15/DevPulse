@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
+// Server-only env var — no NEXT_PUBLIC_ prefix so it is never sent to the
+// browser bundle.  Falls back to localhost for local dev.
 const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://127.0.0.1:8000";
+  process.env.BACKEND_URL ||
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  "http://127.0.0.1:8000";
 
 // Must match EXCHANGE_SECRET in backend/.env.
 // Set this in Vercel environment variables (not exposed to the browser —
@@ -20,7 +24,13 @@ const EXCHANGE_SECRET = process.env.EXCHANGE_SECRET ?? "";
  *  3. Backend validates the relay token (type + expiry), issues a full
  *     session token, and responds with Set-Cookie.
  *  4. This route copies that Set-Cookie header onto the response to the
- *     browser (now on the Vercel origin) and redirects to the dashboard.
+ *     browser (now on the Vercel origin).
+ *
+ * IMPORTANT: We return a 200 HTML response (meta-refresh) rather than a 3xx
+ * redirect.  Browsers silently drop Set-Cookie headers on redirect responses
+ * (3xx), so a NextResponse.redirect() here would discard the session cookie
+ * and leave the user perpetually unauthenticated.  A 200 response with an
+ * immediate meta-refresh ensures the cookie is stored before navigation.
  *
  * The full 7-day session JWT is therefore never present in any URL, browser
  * history, or access log — only the short-lived relay token is, and it is
@@ -32,6 +42,12 @@ export async function GET(request: NextRequest) {
   const next = searchParams.get("next") || "/";
 
   if (!relayToken) {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+
+  // Safety: only allow relative `next` paths to prevent open redirect.
+  const redirectTarget = new URL(next, request.url);
+  if (redirectTarget.origin !== new URL(request.url).origin) {
     return NextResponse.redirect(new URL("/", request.url));
   }
 
@@ -61,15 +77,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL("/", request.url));
   }
 
-  // Forward the session cookie set by the backend onto the Vercel origin.
+  // Copy the session cookie from the backend response onto this 200 response.
+  // We MUST use a 200 (not 3xx) here: browsers drop Set-Cookie on redirects.
   const setCookieHeader = backendResponse.headers.get("set-cookie");
-  const redirectTarget = new URL(next, request.url);
-  // Safety: only allow relative `next` paths to prevent open redirect.
-  if (redirectTarget.origin !== new URL(request.url).origin) {
-    return NextResponse.redirect(new URL("/", request.url));
-  }
+  const safeNext = redirectTarget.pathname + redirectTarget.search;
 
-  const response = NextResponse.redirect(redirectTarget);
+  const html = `<!DOCTYPE html>
+<html>
+  <head>
+    <meta http-equiv="refresh" content="0;url=${safeNext}" />
+  </head>
+  <body>Redirecting…</body>
+</html>`;
+
+  const response = new NextResponse(html, {
+    status: 200,
+    headers: { "Content-Type": "text/html; charset=utf-8" },
+  });
   if (setCookieHeader) {
     response.headers.set("set-cookie", setCookieHeader);
   }

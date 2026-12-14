@@ -36,7 +36,7 @@ class StandupGenerator:
     @classmethod
     def generate(cls, metrics_payload: dict) -> dict:
         """
-        Feeds deterministic database metrics into Qwen 3.6 27B.
+        Feeds deterministic database metrics into Groq (openai/gpt-oss-120b).
         Returns a validated dictionary matching the StandupSynthesis schema.
         """
         schema_json = StandupSynthesis.model_json_schema()
@@ -51,6 +51,7 @@ class StandupGenerator:
             f"{json.dumps(schema_json, indent=2)}"
         )
 
+        raw_content = ""
         try:
             groq_client = cls._get_client()
             
@@ -62,13 +63,13 @@ class StandupGenerator:
                         "content": f"Generate actionable JSON based on this current state:\n{json.dumps(metrics_payload, indent=2)}"
                     }
                 ],
-                model="llama3-8b-8192",
+                model="openai/gpt-oss-120b",
                 temperature=0.1, 
-                max_tokens=800,
+                max_tokens=2048,
                 response_format={"type": "json_object"} 
             )
             
-            raw_content = response.choices[0].message.content
+            raw_content = response.choices[0].message.content or ""
             parsed_json = json.loads(raw_content)
             
             validated_data = StandupSynthesis(**parsed_json)

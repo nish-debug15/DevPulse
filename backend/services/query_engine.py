@@ -106,12 +106,12 @@ class QueryEngine:
                         ),
                     },
                 ],
-                model="llama3-8b-8192",
+                model="openai/gpt-oss-120b",
                 temperature=0.2,
-                max_tokens=1024,
+                max_tokens=2048,
             )
 
-            answer = response.choices[0].message.content
+            answer = response.choices[0].message.content or ""
             return {
                 "status": "success",
                 "question": question,

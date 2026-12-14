@@ -1,0 +1,8 @@
+.git
+.pytest_cache
+backend/venv
+backend/.env
+backend/__pycache__
+frontend
+*.db
+*.mp4

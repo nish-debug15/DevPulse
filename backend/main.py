@@ -20,7 +20,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
-from db.database import get_db, engine, Base
+from db.database import get_db, engine, Base, SessionLocal
 from db.models import User, TrackedDeveloper
 from services.github_fetcher import sync_user_github_data, sync_tracked_developer
 from auth.github_oauth import router as auth_router
@@ -92,9 +92,12 @@ app = FastAPI(title="DevPulse API", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+_cors_env = os.getenv("CORS_ORIGINS") or os.getenv("FRONTEND_URL", "http://localhost:3000")
+_allowed_origins = [o.strip().rstrip("/") for o in _cors_env.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.getenv("FRONTEND_URL", "http://localhost:3000"), "http://127.0.0.1:3000"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -118,6 +121,23 @@ def logout():
     response.delete_cookie(key="devpulse_session", path="/")
     return response
 
+async def _sync_user_bg(user_id: int):
+    """Run user GitHub sync with a dedicated DB session after response returns."""
+    with SessionLocal() as bg_db:
+        user = bg_db.query(User).get(user_id)
+        if user:
+            await sync_user_github_data(user, bg_db)
+
+
+async def _sync_tracked_bg(github_username: str, manager_id: int, shadow_id: int):
+    """Run tracked-developer GitHub sync with a dedicated DB session."""
+    with SessionLocal() as bg_db:
+        manager = bg_db.query(User).get(manager_id)
+        shadow = bg_db.query(User).get(shadow_id)
+        if manager and shadow:
+            await sync_tracked_developer(github_username, manager, shadow, bg_db)
+
+
 @app.post("/users/{username}/sync")
 def manual_github_sync(
     username: str,
@@ -131,7 +151,7 @@ def manual_github_sync(
     if not user:
         raise HTTPException(status_code=404, detail="User not found in database")
     
-    background_tasks.add_task(sync_user_github_data, user, db)
+    background_tasks.add_task(_sync_user_bg, user.id)
     
     return {
         "status": "Sync initiated", 
@@ -351,7 +371,7 @@ async def add_tracked_developer(
     db.add(td)
     db.commit()
 
-    background_tasks.add_task(sync_tracked_developer, github_username, current_user, shadow_user, db)
+    background_tasks.add_task(_sync_tracked_bg, github_username, current_user.id, shadow_user.id)
 
     return {
         "status": "added",

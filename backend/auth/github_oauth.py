@@ -91,6 +91,8 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
             raise HTTPException(status_code=400, detail=token_data.get("error_description"))
 
         access_token = token_data.get("access_token")
+        if not access_token:
+            raise HTTPException(status_code=400, detail="GitHub OAuth failed: missing access token")
 
         user_response = await client.get(
             "https://api.github.com/user",
@@ -99,15 +101,21 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
                 "Accept": "application/vnd.github.v3+json",
             },
         )
+        if user_response.status_code != 200:
+            raise HTTPException(status_code=502, detail="Failed to fetch GitHub user profile")
         user_data = user_response.json()
 
         github_id = user_data.get("id")
         username = user_data.get("login")
         name = user_data.get("name")
+        if not github_id or not username:
+            raise HTTPException(status_code=502, detail="Incomplete GitHub user profile")
 
         db_user = db.query(User).filter(User.github_id == github_id).first()
 
         if db_user:
+            db_user.username = username
+            db_user.name = name
             db_user.access_token = access_token
             db.commit()
         else:
