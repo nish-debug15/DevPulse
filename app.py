@@ -8,17 +8,7 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 import uvicorn
-from main import app as fastapi_app
-
-try:
-    import gradio as gr
-
-    with gr.Blocks(title="DevPulse API") as status_ui:
-        gr.Markdown("# DevPulse Backend\nFastAPI backend is running. API root is `/` and docs are at `/docs`.")
-
-    app = gr.mount_gradio_app(fastapi_app, status_ui, path="/ui")
-except ImportError:
-    app = fastapi_app
+from main import app
 
 
 if __name__ == "__main__":
